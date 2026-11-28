@@ -1,0 +1,81 @@
+name: Prepare a brick release
+
+on:
+  workflow_call:
+    inputs:
+      dry-run:
+        description: Compute the next tag without changing the repository
+        type: boolean
+        default: false
+      verify-workflow:
+        description: Workflow that verifies pushes to the default branch
+        type: string
+        default: brick-verify.yml
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: brick-prepare-release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: brick
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MASS4ORG/brick-workflows
+          ref: v1
+          path: automation
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Check the exact source commit passed verification
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_WORKFLOW: ${{ inputs.verify-workflow }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$VERIFY_WORKFLOW/runs" \
+            -f event=push -f "branch=$DEFAULT_BRANCH" -f "head_sha=$GITHUB_SHA" \
+            --jq '.workflow_runs[0].conclusion // "pending"')
+          if [[ "$result" != success ]]; then
+            echo '::error::The default branch revision must pass verification before release preparation.'
+            exit 1
+          fi
+      - name: Calculate the release version and prepare the local tag
+        id: version
+        working-directory: automation
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          NUKE_TELEMETRY_OPTOUT: 1
+        run: |
+          git -C ../brick config user.name 'github-actions[bot]'
+          git -C ../brick config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          dotnet run --project .nuke/Release.csproj -- PrepareRelease --brick-directory ../brick --dry-run "$DRY_RUN"
+      - name: Push the release commit and tag and dispatch publication
+        if: steps.version.outputs.tag != ''
+        working-directory: brick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          branch_ref="refs/heads/$DEFAULT_BRANCH"
+          current=$(git ls-remote --exit-code origin "$branch_ref" | cut -f1)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo '::error::The default branch advanced. Prepare a release from its new CI-verified head.'
+            exit 1
+          fi
+          git push --atomic origin "HEAD:$branch_ref" "refs/tags/$RELEASE_TAG"
+          gh workflow run brick-release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
