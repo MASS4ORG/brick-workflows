@@ -1,7 +1,9 @@
 # Changelog
 
-- Fixed: select stable CLI images and reuse recorded build digests for release retries.
+## [Unreleased]
 
-- Added: reusable publish readiness workflow for scheduled and manual pre-tag checks with a read-only token MASS4ORG/brick-action-publish#1.
-- Clarified: registry signing trust and namespace publisher registration are separate prerequisites.
+- Changed (breaking): run brick source tests in Release for verification and publication.
+- Added: typed store, git and archive source-test dependencies #337.
+- Fixed: select stable CLI images and reuse recorded build digests for release retries.
+- Added: reusable publish readiness workflow.
 - Fixed: forward environment signing and publishing secrets into reusable releases.

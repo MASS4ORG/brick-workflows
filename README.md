@@ -1,6 +1,6 @@
 # Brick workflows
 
-Verify a brick on pushes and pull requests with no setup:
+Verify a brick on pushes and pull requests with zero secrets by default:
 
 ```yaml
 name: Verify brick
@@ -15,7 +15,7 @@ jobs:
 
 | You want | Setup |
 |---|---|
-| Verify on push/PR only | None: zero secrets, zero environments |
+| Verify on push/PR only | Zero-secret by default, zero environments; an optional read token supports authenticated dependencies |
 | Publish to the MASS4 store | `brick-production` environment restricted to `v*` tags, two secrets, and store-side key registration |
 | Publish to your own registry | `brick-action-build` only, no secrets; upload its archives through your registry's own pipeline |
 
@@ -77,21 +77,48 @@ Verification uses the same highest-stable-semver resolver and defaults source te
 | `twin` | `true` | Build and release the baked variant alongside the source |
 | `turian-version` | Empty | Resolve highest stable semver at tag time; an exact version overrides first-publication selection |
 | `source-tests` | Empty | Test-project path under the brick |
-| `source-test-dependency` | `{}` | Optional companion checkout JSON: `repository`, immutable `ref`, and `path` under `Bricks/` |
+| `source-test-dependency` | `{}` | Optional typed `store`, `git` or `archive` JSON, with `path` under `Bricks/`; legacy GitHub JSON remains supported |
+| `source-test-keys` | Empty | Newline-separated independently trusted signing public keys for a custom dependency store |
 | `turian-ref` | Empty | Verify-only source override; otherwise use the selected CLI release |
 | `test-command` | Empty | Release-only additional archive tests; `BRICK_ARCHIVE` names the source archive |
-| `store-url` | `https://bricks.mass4.org` | Release destination and provenance source |
+| `store-url` | `https://bricks.mass4.org` | Default dependency store; also the release destination and provenance source |
 
-Declare `source-tests` in both callers when tests exist. A Bepu caller also supplies its companion source checkout:
+Declare `source-tests` in both callers when tests exist. Prefer published source bricks, regardless of the publisher's VCS:
 
 ```yaml
     with:
       source-tests: Brick~/Tests/Turian.Physics.Bepu.Tests/Turian.Physics.Bepu.Tests.csproj
       source-test-dependency: >-
-        {"repository":"MASS4ORG/org.mass4.turian.physics","ref":"v1.0.0","path":"org.mass4.turian.physics"}
+        {"type":"store","id":"org.mass4.turian.physics","version":"1.0.0","path":"org.mass4.turian.physics"}
 ```
 
-Companion checkouts supply producer projects for source tests. Consumer qualification resolves declared package dependencies from the store, so publish dependencies before their dependents.
+The fetch action calls `turian-cli brick materialize` in the selected CLI image. The image must include that command; older CLI images cannot fetch these dependencies. The producer layout, including `Brick~/Source` projects, lands beside the caller at `Bricks/<path>`. Existing nonempty destinations and the reserved `Bricks/brick` caller path are refused.
+
+Supported sources and pin rules, enforced by `check.yml` for literal workflow inputs and by the CLI before every fetch:
+
+```json
+{"type":"store","id":"com.example.rules","version":"1.0.0","path":"com.example.rules"}
+{"type":"git","url":"https://gitlab.com/team/rules.git","ref":"0123456789abcdef0123456789abcdef01234567","path":"com.example.rules"}
+{"type":"archive","url":"https://example.com/rules.tar.gz","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","path":"com.example.rules"}
+```
+
+Store versions must be exact; the CLI checks trusted signatures, SHA256, identity and the source variant. Store policy makes published bytes immutable. Git uses HTTPS and a full commit SHA; protected `v<semver>` tags are also accepted for `MASS4ORG` repositories on GitHub. The legacy `{"repository":"MASS4ORG/org.mass4.turian.physics","ref":"v1.0.0","path":"org.mass4.turian.physics"}` shape remains a git alias. Archives require SHA256 and may be ZIP, tar or tar.gz, with the producer at the root or in one enclosing folder. SSH and other VCS transports are outside this workflow; compose `brick-action-build` with your own fetching for those cases.
+
+Public downloads require no secret. For a deployment that requires a read token, explicitly forward the caller's optional `SOURCE_DEP_TOKEN` secret in either caller. It is available only to the materialization action, is never persisted in a checkout or credential file, and is not passed to compilation, consumer tests or publishing. No organization secret is required. Private/paywalled package product support remains outside this change; this is the client for stores that already accept read-scope tokens.
+
+```yaml
+    with:
+      store-url: https://bricks.example.com
+      source-test-keys: ssh-ed25519 YOUR_INDEPENDENTLY_VERIFIED_PUBLIC_KEY
+      source-test-dependency: >-
+        {"type":"store","id":"com.example.rules","version":"1.0.0","path":"com.example.rules"}
+    secrets:
+      SOURCE_DEP_TOKEN: ${{ secrets.SOURCE_DEP_TOKEN }}
+```
+
+For a dependency store distinct from the release destination, put `"store-url":"https://bricks.example.com"` in the store source JSON. Custom stores require independently verified keys in `source-test-keys`; their discovery endpoint does not grant signing trust. The standard MASS4 store uses the CLI's embedded trust. Publish secrets and the `brick-production` environment retain their existing roles.
+
+Materialized companions supply producer projects for source tests. Consumer qualification resolves declared package dependencies from the store, so publish dependencies before their dependents. See [Turian #337](https://github.com/MASS4ORG/Turian/issues/337) and [CLI materialization #338](https://github.com/MASS4ORG/Turian/issues/338).
 
 ## Manual preflight
 

@@ -7,6 +7,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, str(Path(__file__).parent))
+from source_dependency import validate
+
 USES = re.compile(r'(?:^|[\s{,])(?:[\'"]uses[\'"]|uses):\s*[\'"]?([^\s\'"#},]+)[\'"]?')
 SHA = re.compile(r'[0-9a-f]{40}\Z')
 VERSION_COMMENT = re.compile(r'#\s*v[0-9]+\.[0-9]+\.[0-9]+(?:\s|$)')
@@ -33,6 +36,8 @@ def check(root, gitlab_template=None):
                     continue
                 if not separator or not SHA.fullmatch(revision) or not VERSION_COMMENT.search(line[match.end():]):
                     failures.append(f'{location}: third-party uses must have a full commit SHA and # vX.Y.Z comment')
+        if path.suffix in ('.yml', '.yaml'):
+            failures.extend(check_dependencies(path, root))
     manifest = root / '.github/cli-pins.json'
     if manifest.exists():
         try:
@@ -48,11 +53,44 @@ def check(root, gitlab_template=None):
     return failures
 
 
+def check_dependencies(path, root):
+    failures = []
+    lines = path.read_text().splitlines()
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r'(\s*)source-test-dependency:\s*(.*)', line)
+        if not match:
+            continue
+        value = match[2].strip()
+        if not value:  # workflow_call input declaration
+            continue
+        if value in ('>-', '>', '|', '|-'):
+            parts = []
+            for continuation in lines[index + 1:]:
+                if continuation.strip() and len(continuation) - len(continuation.lstrip()) <= len(match[1]):
+                    break
+                parts.append(continuation.strip())
+            value = ' '.join(parts).strip()
+        if value.startswith('${{') and value.endswith('}}'):
+            continue  # Caller-provided dynamic values are validated by brick materialize before fetching.
+        if len(value) >= 2 and value[0] == value[-1] == "'":
+            value = value[1:-1].replace("''", "'")
+        elif value.startswith('"'):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        try:
+            validate(value)
+        except (ValueError, TypeError, KeyError) as error:
+            failures.append(f'{path.relative_to(root)}:{index + 1}: invalid source-test dependency: {error}')
+    return failures
+
+
 if __name__ == '__main__':
     template = os.environ.get('TURIAN_GITLAB_TEMPLATE')
     errors = check(Path.cwd(), Path(template) if template else None)
     for error in errors:
         print('::error::' + error, file=sys.stderr)
     if not errors:
-        print('Action SHA pins and CLI selection checks passed.')
+        print('Action SHA pins, CLI selection and source dependency pins passed.')
     sys.exit(bool(errors))

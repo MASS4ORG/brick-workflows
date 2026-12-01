@@ -1,0 +1,35 @@
+name: Materialize a source-test dependency
+description: Fetch a pinned producer layout through the selected Turian CLI
+inputs:
+  source:
+    description: Typed store/git/archive JSON or legacy GitHub dependency JSON
+    required: true
+  image:
+    description: Selected Turian CLI image digest
+    required: true
+  store-url:
+    description: Default store for source dependencies
+    default: https://bricks.mass4.org
+  trusted-keys:
+    description: Newline-separated independently trusted public keys for a custom store
+    default: ''
+  token:
+    description: Optional caller-provided read token, available only during fetching
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Fetch the pinned source
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        IMAGE: ${{ inputs.image }}
+        STORE: ${{ inputs.store-url }}
+        TRUSTED_KEYS: ${{ inputs.trusted-keys }}
+        SOURCE_DEP_TOKEN: ${{ inputs.token }}
+      run: |
+        docker run --rm --memory 8g --cpus 4 --user "$(id -u):$(id -g)" \
+          -e HOME=/tmp/materialize -e SOURCE_DEP_TOKEN \
+          -v "$GITHUB_WORKSPACE:/workspace" --workdir /workspace \
+          --entrypoint turian-cli "$IMAGE" brick materialize "$SOURCE" \
+          --root /workspace/Bricks --store "$STORE" --key "$TRUSTED_KEYS"
