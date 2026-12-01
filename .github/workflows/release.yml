@@ -19,6 +19,9 @@ name: Brick release
 on:
   workflow_call:
     secrets:
+      SOURCE_DEP_TOKEN:
+        description: Optional read token for fetching a source-test dependency
+        required: false
       BRICKS_SIGNING_KEY:
         description: Signing key stored in the calling repository's brick-production environment
         required: false
@@ -43,9 +46,13 @@ on:
         type: string
         default: ""
       source-test-dependency:
-        description: 'Optional source-test companion checkout as JSON with repository, ref and path (under Bricks)'
+        description: 'Pinned store/git/archive JSON with path under Bricks; legacy repository/ref/path also accepted'
         type: string
         default: '{}'
+      source-test-keys:
+        description: Newline-separated trusted public keys for a custom dependency store
+        type: string
+        default: ''
       source-tests:
         description: Test project under the brick, built against the Turian release of the CLI; empty when the brick has none
         type: string
@@ -102,7 +109,7 @@ jobs:
           path: ${{ runner.temp }}/recorded-bricks/*
           if-no-files-found: error
 
-  # The brick's own tests need Turian's sources: those of the release the CLI was built from. No secrets here.
+  # Only the fetch action receives the optional dependency read token; tests receive no credentials.
   source-tests:
     needs: image
     if: inputs.source-tests != ''
@@ -122,14 +129,15 @@ jobs:
           path: Turian
           persist-credentials: false
 
-      - name: Check out the source-test dependency
+      - name: Materialize the source-test dependency
         if: inputs.source-test-dependency != '{}'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: $/materialize
         with:
-          repository: ${{ fromJSON(inputs.source-test-dependency).repository }}
-          ref: ${{ fromJSON(inputs.source-test-dependency).ref }}
-          path: Bricks/${{ fromJSON(inputs.source-test-dependency).path }}
-          persist-credentials: false
+          source: ${{ inputs.source-test-dependency }}
+          image: ${{ needs.image.outputs.image }}
+          store-url: ${{ inputs.store-url }}
+          trusted-keys: ${{ inputs.source-test-keys }}
+          token: ${{ secrets.SOURCE_DEP_TOKEN }}
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
@@ -138,7 +146,7 @@ jobs:
       # From Turian, whose global.json selects the Microsoft.Testing.Platform runner that --project needs.
       - name: Build and test the sources
         working-directory: Turian
-        run: dotnet test --project "../Bricks/brick/${{ inputs.brick-path }}/${{ inputs.source-tests }}" -p:SkipShaders=true
+        run: dotnet test --project "../Bricks/brick/${{ inputs.brick-path }}/${{ inputs.source-tests }}" --configuration Release -p:SkipShaders=true
 
   qualify:
     needs: [image, source-tests]
