@@ -44,6 +44,8 @@ def scenarios(tool, working_directory):
             assert git('tag') == 'v1.0.0' and git('log', '-1', '--format=%s') == 'chore(release): 1.0.0'
             git('commit', '--allow-empty', '-qm', 'docs: explain behavior')
             assert 'No releasable changes.' in prepare()
+            git('commit', '--allow-empty', '-qm', 'chore: refresh store media')
+            assert 'v1.0.1' in prepare('--dry-run', 'true')
             git('commit', '--allow-empty', '-qm', 'fix(core): preserve geometry')
             git('commit', '--allow-empty', '-qm', 'feat: add a panel')
             prepare()

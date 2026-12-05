@@ -138,7 +138,7 @@ sealed partial class ReleaseBuild : NukeBuild
         return match.Groups["type"].Value switch
         {
             "feat" => Bump.Minor,
-            "fix" or "perf" => Bump.Patch,
+            "fix" or "perf" or "chore" => Bump.Patch,
             _ => Bump.None,
         };
     }
