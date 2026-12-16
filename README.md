@@ -38,7 +38,7 @@ jobs:
       BRICKS_STORE_ACCESS_TOKEN: ${{ secrets.BRICKS_STORE_ACCESS_TOKEN }}
 ```
 
-The signing key must already be registered with the store for your package namespace. The store token must grant `registry.publish` for that namespace. Use an unencrypted OpenSSH Ed25519 private key dedicated to CI; the action derives its public key at run time. No GitHub variable is needed.
+`BRICKS_SIGNING_KEY` is optional. Without it nothing is signed in CI: the release is uploaded unsigned and the store signs it with its service key, subject to the namespace signing policy (optional, preferred or required). With it, behavior is unchanged; the key must already be registered with the store for your package namespace. The store token must grant `registry.publish` for that namespace. Use an unencrypted OpenSSH Ed25519 private key dedicated to CI; the action derives its public key at run time. No GitHub variable is needed.
 
 Create the environment and its two secrets from your terminal, replacing `OWNER/BRICK` and the private-key file path:
 
